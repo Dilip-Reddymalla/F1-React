@@ -26,7 +26,12 @@ function matchOpenF1Session(sessions, locality, country, eventNameLabel) {
     );
   });
 
-  const candidates = matchingLoc.length > 0 ? matchingLoc : sessions;
+  // If no session matches this race's location/country, do NOT fall back to
+  // unrelated sessions from other races — that attaches a wrong (past) date
+  // and makes events appear completed. Return null (caller uses Jolpica times).
+  if (matchingLoc.length === 0) return null;
+
+  const candidates = matchingLoc;
   const target = eventNameLabel.toLowerCase();
 
   return candidates.find((s) => {
@@ -133,9 +138,16 @@ const CountDown = ({ year }) => {
 
   const buildEventData = (race, eventKey, eventNameLabel, openF1Match) => {
     const eventDate = race?.[eventKey]?.date;
-    const eventTime = race?.[eventKey]?.time || "00:00:00Z";
+    let eventTime = race?.[eventKey]?.time || "00:00:00Z";
 
     if (!eventDate) return null;
+
+    // Ensure the time is parsed as UTC. If it lacks a 'Z'/offset suffix,
+    // JS treats it as LOCAL time — which caused sessions to appear already
+    // completed (wrong start/end) depending on the viewer's timezone.
+    if (!/Z|[+-]\d{2}:\d{2}$/i.test(eventTime)) {
+      eventTime = `${eventTime}Z`;
+    }
 
     const eventDateTime = new Date(`${eventDate}T${eventTime}`);
     const startAt = openF1Match?.date_start
@@ -147,11 +159,15 @@ const CountDown = ({ year }) => {
       ? new Date(openF1Match.date_end).getTime()
       : startAt + duration;
 
+    // NaN guard — invalid timestamps must never be treated as complete/live.
+    const validStart = Number.isFinite(startAt);
+    const validEnd = Number.isFinite(endAt) && endAt > 0;
+
     const now = Date.now();
-    const isLive = now >= startAt && now < endAt;
-    const isComplete = now >= endAt;
-    const targetTime = isLive ? endAt : startAt;
-    const timeRemainingMs = Math.max(0, targetTime - now);
+    const isLive = validStart && validEnd && now >= startAt && now < endAt;
+    const isComplete = validEnd && now >= endAt;
+    const targetTime = isLive ? endAt : (validStart ? startAt : 0);
+    const timeRemainingMs = validStart ? Math.max(0, targetTime - now) : 0;
 
     const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const timeFormatter = new Intl.DateTimeFormat(undefined, {
@@ -315,12 +331,16 @@ const CountDown = ({ year }) => {
 
         if (nextRace) {
           const raceOpenF1 = matchOpenF1Session(openF1Sessions, locality, country, "Race");
+          const raceTimeRaw = nextRace.time || "00:00:00Z";
+          const raceTime = /Z|[+-]\d{2}:\d{2}$/i.test(raceTimeRaw)
+            ? raceTimeRaw
+            : `${raceTimeRaw}Z`;
           const rStart = raceOpenF1?.date_start
             ? new Date(raceOpenF1.date_start).getTime()
-            : new Date(`${nextRace.date}T${nextRace.time || "00:00:00Z"}`).getTime();
+            : new Date(`${nextRace.date}T${raceTime}`).getTime();
           const rEnd = raceOpenF1?.date_end
             ? new Date(raceOpenF1.date_end).getTime()
-            : rStart + 2 * 3600 * 1000;
+            : (Number.isFinite(rStart) ? rStart + 2 * 3600 * 1000 : 0);
 
           setEventName(nextRace.raceName || "");
           setEventDate(nextRace.date || "");
@@ -337,18 +357,46 @@ const CountDown = ({ year }) => {
   }, [year]);
 
   const now = Date.now();
-  const raceStartAt = eventDate
-    ? new Date(`${eventDate}T${countDownStopTime || "00:00:00Z"}`).getTime()
+  const stopTimeRaw = countDownStopTime || "00:00:00Z";
+  const stopTime = /Z|[+-]\d{2}:\d{2}$/i.test(stopTimeRaw)
+    ? stopTimeRaw
+    : `${stopTimeRaw}Z`;
+  const rawRaceStartAt = eventDate
+    ? new Date(`${eventDate}T${stopTime}`).getTime()
     : 0;
-  const raceIsLive = now >= raceStartAt && now < raceEndAt;
-  const raceIsComplete = now >= raceEndAt;
+  const raceStartAt = Number.isFinite(rawRaceStartAt) ? rawRaceStartAt : 0;
+  // Guard: until raceEndAt is actually populated (>0), never treat the race
+  // as complete/live — otherwise a 0 endAt makes "now >= 0" true and every
+  // card incorrectly renders "Completed".
+  const hasValidEnd = Number.isFinite(raceEndAt) && raceEndAt > 0;
+  const raceIsLive = hasValidEnd && raceStartAt > 0 && now >= raceStartAt && now < raceEndAt;
+  const raceIsComplete = hasValidEnd && now >= raceEndAt;
 
-  const days = Math.floor(timeRemaining / (1000 * 60 * 60 * 24));
+  // Compute local time inline so the subtitle never shows an empty time
+  // (previously it relied on state set inside the countdown effect, which
+  // lagged the first paint).
+  const raceLocalTime = countDownStopTime && eventDate
+    ? new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(`${eventDate}T${countDownStopTime}`))
+    : "";
+  const validRaceLocalTime = raceLocalTime.includes("Invalid") ? "" : raceLocalTime;
+
+  // Compute remaining time inline from the target (live? end : start) so the
+  // initial render shows real numbers before the interval's first tick.
+  const initialTarget = hasValidEnd && now >= raceStartAt && now < raceEndAt
+    ? raceEndAt
+    : (raceStartAt || 0);
+  const effectiveRemaining = Math.max(0, (initialTarget || 0) - now);
+  const shownRemaining = timeRemaining > 0 ? timeRemaining : effectiveRemaining;
+
+  const days = Math.floor(shownRemaining / (1000 * 60 * 60 * 24));
   const hours = Math.floor(
-    (timeRemaining % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)
+    (shownRemaining % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)
   );
-  const minutes = Math.floor((timeRemaining % (1000 * 60 * 60)) / (1000 * 60));
-  const seconds = Math.floor((timeRemaining % (1000 * 60)) / 1000);
+  const minutes = Math.floor((shownRemaining % (1000 * 60 * 60)) / (1000 * 60));
+  const seconds = Math.floor((shownRemaining % (1000 * 60)) / 1000);
 
   const upcomingEvents = [...otherRaceDayEventsData].sort(
     (a, b) => (a.startAt || 0) - (b.startAt || 0)
@@ -492,7 +540,9 @@ const CountDown = ({ year }) => {
               ? `Session in progress — Ends at ${liveEvent.localEndTime || "soon"}`
               : countDownStarted
               ? `Lights out on ${eventDate}${
-                  countDownStopTime ? ` at ${localTime} ${localTimeZone}` : ""
+                  countDownStopTime
+                    ? ` at ${validRaceLocalTime || localTime} ${localTimeZone}`
+                    : ""
                 }`
               : "Waiting for next race schedule"}
           </p>
