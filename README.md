@@ -2,6 +2,8 @@
 
 A modern Formula 1 statistics and racing information web application built with React and Vite. This project showcases current driver standings, team standings, race information, and historical data in an interactive UI.
 
+**Live demo →** [f1-react-hazel.vercel.app](https://f1-react-hazel.vercel.app)
+
 ## Features
 
 - **Driver Standings**: View current driver rankings and statistics
@@ -9,7 +11,7 @@ A modern Formula 1 statistics and racing information web application built with 
 - **Race Information**: Browse race details, track information, and results
 - **Driver Details**: Comprehensive driver profiles with career information
 - **Team Information**: Constructor team data and images
-- **Race Animation**: To be implemented  data-driven visual representation of lap-by-lap race progression using D3.js.
+- **Race Animation** *(roadmap)*: data-driven visual representation of lap-by-lap race progression using D3.js.
 - **Responsive Design**: Mobile-friendly interface
 
 ## Tech Stack
@@ -24,7 +26,7 @@ A modern Formula 1 statistics and racing information web application built with 
 
 ### Prerequisites
 
-- Node.js (14+ recommended)
+- Node.js 18+ (Vite 7 / React 19 require 18+)
 - npm or yarn
 
 ### Installation
